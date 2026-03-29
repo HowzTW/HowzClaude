@@ -1,9 +1,9 @@
 const line = require('@line/bot-sdk');
 const express = require('express');
+const { GoogleGenerativeAI } = require('@google/generative-ai');
 require('dotenv').config();
 
-const OPENROUTER_API_KEY = process.env.OPENROUTER_API_KEY;
-const OPENROUTER_MODEL = 'nvidia/nemotron-3-super-120b-a12b:free';
+const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY);
 
 const SYSTEM_PROMPT = `你是溫暖體貼的長輩陪伴助手，名字叫「岡武郎」。
 請用簡短、親切的繁體中文回覆。
@@ -37,24 +37,14 @@ async function handleMessage(event) {
   const userMessage = event.message.text;
 
   try {
-    const response = await fetch('https://openrouter.ai/api/v1/chat/completions', {
-      method: 'POST',
-      headers: {
-        'Authorization': `Bearer ${OPENROUTER_API_KEY}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        model: OPENROUTER_MODEL,
-        messages: [
-          { role: 'system', content: SYSTEM_PROMPT },
-          { role: 'user', content: userMessage },
-        ],
-      }),
+    const model = genAI.getGenerativeModel({ model: 'gemini-2.5-flash' });
+
+    const result = await model.generateContent({
+      systemInstruction: SYSTEM_PROMPT,
+      contents: [{ role: 'user', parts: [{ text: userMessage }] }],
     });
 
-    const data = await response.json();
-    console.log('OpenRouter 回應:', JSON.stringify(data));
-    const aiReply = data.choices[0].message.content;
+    const aiReply = result.response.text();
 
     await client.replyMessage({
       replyToken: event.replyToken,
@@ -65,7 +55,7 @@ async function handleMessage(event) {
     console.error('AI 回應錯誤:', error);
     await client.replyMessage({
       replyToken: event.replyToken,
-      messages: [{ type: 'text', text: '小橘現在有點累，等一下再來聊 😊' }],
+      messages: [{ type: 'text', text: '岡武郎現在有點累，等一下再來聊 😊' }],
     });
   }
 }
