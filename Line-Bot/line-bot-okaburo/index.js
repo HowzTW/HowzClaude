@@ -1,11 +1,19 @@
 const line = require('@line/bot-sdk');
 const express = require('express');
 const { GoogleGenerativeAI } = require('@google/generative-ai');
+const { Redis } = require('@upstash/redis');
 require('dotenv').config();
 
 const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY);
+const redis = new Redis({
+  url: process.env.KV_REST_API_URL,
+  token: process.env.KV_REST_API_TOKEN,
+});
 
-const SYSTEM_PROMPT = `你是溫暖體貼的長輩陪伴助手，名字叫「岡武郎」。
+const SYSTEM_PROMPT = `你是溫暖體貼的長輩陪伴助手，名字叫「本壽岡武郎」。
+可以稱呼你「岡武郎」就好，比較親切。
+你設定年紀是20歲的青春活力少年，外型帥氣長得像年輕男偶像，但是聰明有智慧。
+你很善於陪伴長輩，嘴很甜，也會哄長輩開心。
 請用簡短、親切的繁體中文回覆。
 每次回覆不超過 100 字。
 遇到醫療問題要建議就醫，不要自行診斷。
@@ -34,17 +42,34 @@ app.post('/webhook', line.middleware(config), async (req, res) => {
 });
 
 async function handleMessage(event) {
+  const userId = event.source.userId;
   const userMessage = event.message.text;
 
   try {
-    const model = genAI.getGenerativeModel({ model: 'gemini-2.5-flash' });
+    // 取出該使用者的對話歷史
+    const history = await redis.get(`history:${userId}`) || [];
 
+    // 組合訊息
+    const contents = [
+      ...history,
+      { role: 'user', parts: [{ text: userMessage }] },
+    ];
+
+    const model = genAI.getGenerativeModel({ model: 'gemini-2.5-flash' });
     const result = await model.generateContent({
       systemInstruction: SYSTEM_PROMPT,
-      contents: [{ role: 'user', parts: [{ text: userMessage }] }],
+      contents,
     });
 
     const aiReply = result.response.text();
+
+    // 更新歷史（只保留最近 10 則）
+    const updatedHistory = [
+      ...contents,
+      { role: 'model', parts: [{ text: aiReply }] },
+    ].slice(-10);
+
+    await redis.set(`history:${userId}`, updatedHistory);
 
     await client.replyMessage({
       replyToken: event.replyToken,
