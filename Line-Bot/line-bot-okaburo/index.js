@@ -53,6 +53,7 @@ async function handleMessage(event) {
     });
 
     const data = await response.json();
+    console.log('OpenRouter 回應:', JSON.stringify(data));
     const aiReply = data.choices[0].message.content;
 
     await client.replyMessage({
