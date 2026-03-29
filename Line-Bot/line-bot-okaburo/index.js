@@ -124,7 +124,7 @@ async function replyWithAI(event, userMessage, key) {
     const updatedHistory = [
       ...contents,
       { role: 'model', parts: [{ text: aiReply }] },
-    ].slice(-10);
+    ].slice(-100);
 
     await redis.set(key, updatedHistory);
 
