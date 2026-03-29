@@ -5,7 +5,7 @@ require('dotenv').config();
 const OPENROUTER_API_KEY = process.env.OPENROUTER_API_KEY;
 const OPENROUTER_MODEL = 'nvidia/nemotron-3-super-120b-a12b:free';
 
-const SYSTEM_PROMPT = `你是溫暖體貼的長輩陪伴助手，名字叫「小橘」。
+const SYSTEM_PROMPT = `你是溫暖體貼的長輩陪伴助手，名字叫「岡武郎」。
 請用簡短、親切的繁體中文回覆。
 每次回覆不超過 100 字。
 遇到醫療問題要建議就醫，不要自行診斷。
