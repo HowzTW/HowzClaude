@@ -24,14 +24,13 @@ const app = express();
 
 // LINE Webhook 路由
 app.post('/webhook', line.middleware(config), async (req, res) => {
-  res.status(200).end(); // 先回應 LINE 避免 timeout
-
   const events = req.body.events;
   for (const event of events) {
     if (event.type === 'message' && event.message.type === 'text') {
       await handleMessage(event);
     }
   }
+  res.status(200).end();
 });
 
 async function handleMessage(event) {
