@@ -28,28 +28,25 @@ const client = new line.messagingApi.MessagingApiClient({
   channelAccessToken: config.channelAccessToken,
 });
 
-// 啟動時取得 Bot 自己的 userId（用於群組 @ mention 偵測）
+// 懶加載 Bot 自己的 userId（第一次收到群組訊息時才抓，之後快取）
 let BOT_USER_ID = null;
-async function initBotUserId() {
-  try {
+async function getBotUserId() {
+  if (!BOT_USER_ID) {
     const info = await client.getBotInfo();
     BOT_USER_ID = info.userId;
-    console.log('Bot userId:', BOT_USER_ID);
-  } catch (e) {
-    console.error('取得 Bot userId 失敗:', e);
   }
+  return BOT_USER_ID;
 }
-initBotUserId();
 
 // 判斷訊息是否有 @ 到 Bot
-function isMentioned(event) {
+async function isMentioned(event) {
   const text = event.message.text || '';
   const mention = event.message.mention;
 
-  // 優先用 mention 物件判斷
   if (mention && mention.mentionees) {
+    const botId = await getBotUserId();
     return mention.mentionees.some(
-      (m) => m.type === 'user' && m.userId === BOT_USER_ID
+      (m) => m.type === 'user' && m.userId === botId
     );
   }
 
@@ -80,7 +77,7 @@ app.post('/webhook', line.middleware(config), async (req, res) => {
       if (event.source.type === 'user') {
         await handlePrivateMessage(event);
       } else if (event.source.type === 'group') {
-        if (isMentioned(event)) {
+        if (await isMentioned(event)) {
           await handleGroupMessage(event);
         }
       }
