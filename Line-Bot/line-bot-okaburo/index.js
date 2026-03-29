@@ -76,16 +76,6 @@ const app = express();
 app.post('/webhook', line.middleware(config), async (req, res) => {
   const events = req.body.events;
   for (const event of events) {
-    console.log('收到事件:', JSON.stringify({
-      type: event.type,
-      sourceType: event.source?.type,
-      messageType: event.message?.type,
-      text: event.message?.text,
-      mention: event.message?.mention,
-      BOT_USER_ID,
-      isMentionedResult: event.message ? isMentioned(event) : null,
-    }));
-
     if (event.type === 'message' && event.message.type === 'text') {
       if (event.source.type === 'user') {
         await handlePrivateMessage(event);
