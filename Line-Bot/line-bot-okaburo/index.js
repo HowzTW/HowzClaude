@@ -28,6 +28,48 @@ const client = new line.messagingApi.MessagingApiClient({
   channelAccessToken: config.channelAccessToken,
 });
 
+// 啟動時取得 Bot 自己的 userId（用於群組 @ mention 偵測）
+let BOT_USER_ID = null;
+async function initBotUserId() {
+  try {
+    const info = await client.getBotInfo();
+    BOT_USER_ID = info.userId;
+    console.log('Bot userId:', BOT_USER_ID);
+  } catch (e) {
+    console.error('取得 Bot userId 失敗:', e);
+  }
+}
+initBotUserId();
+
+// 判斷訊息是否有 @ 到 Bot
+function isMentioned(event) {
+  const text = event.message.text || '';
+  const mention = event.message.mention;
+
+  // 優先用 mention 物件判斷
+  if (mention && mention.mentionees) {
+    return mention.mentionees.some(
+      (m) => m.type === 'user' && m.userId === BOT_USER_ID
+    );
+  }
+
+  // 備用：文字包含 Bot 名稱
+  return text.includes('@岡武郎') || text.includes('@本壽岡武郎');
+}
+
+// 移除訊息中的 @ 標籤，避免影響 AI 語意
+function cleanMessage(text, mention) {
+  if (!mention || !mention.mentionees) {
+    return text.replace(/@岡武郎|@本壽岡武郎/g, '').trim();
+  }
+  let cleaned = text;
+  const sorted = [...mention.mentionees].sort((a, b) => b.index - a.index);
+  for (const m of sorted) {
+    cleaned = cleaned.slice(0, m.index) + cleaned.slice(m.index + m.length);
+  }
+  return cleaned.trim();
+}
+
 const app = express();
 
 // LINE Webhook 路由
@@ -35,24 +77,42 @@ app.post('/webhook', line.middleware(config), async (req, res) => {
   const events = req.body.events;
   for (const event of events) {
     if (event.type === 'message' && event.message.type === 'text') {
-      await handleMessage(event);
+      if (event.source.type === 'user') {
+        // 一對一對話，直接回應
+        await handlePrivateMessage(event);
+      } else if (event.source.type === 'group') {
+        // 群組對話，只在被 @ 時回應
+        if (isMentioned(event)) {
+          await handleGroupMessage(event);
+        }
+      }
     }
   }
   res.status(200).end();
 });
 
-async function handleMessage(event) {
+// 一對一訊息處理
+async function handlePrivateMessage(event) {
   const userId = event.source.userId;
   const userMessage = event.message.text;
+  const key = `history:private:${userId}`;
+  await replyWithAI(event, userMessage, key);
+}
 
+// 群組訊息處理
+async function handleGroupMessage(event) {
+  const userId = event.source.userId;
+  const groupId = event.source.groupId;
+  const userMessage = cleanMessage(event.message.text, event.message.mention);
+  const key = `history:group:${groupId}:${userId}`;
+  await replyWithAI(event, userMessage, key);
+}
+
+// 共用 AI 回應邏輯
+async function replyWithAI(event, userMessage, key) {
   try {
-    // 決定 Redis key（一對一用 private，群組用 group）
-    const key = `history:private:${userId}`;
-
-    // 取出該使用者的對話歷史
     const history = await redis.get(key) || [];
 
-    // 組合訊息
     const contents = [
       ...history,
       { role: 'user', parts: [{ text: userMessage }] },
@@ -66,7 +126,6 @@ async function handleMessage(event) {
 
     const aiReply = result.response.text();
 
-    // 更新歷史（只保留最近 10 則）
     const updatedHistory = [
       ...contents,
       { role: 'model', parts: [{ text: aiReply }] },
