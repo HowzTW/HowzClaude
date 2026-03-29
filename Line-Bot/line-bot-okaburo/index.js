@@ -46,8 +46,11 @@ async function handleMessage(event) {
   const userMessage = event.message.text;
 
   try {
+    // 決定 Redis key（一對一用 private，群組用 group）
+    const key = `history:private:${userId}`;
+
     // 取出該使用者的對話歷史
-    const history = await redis.get(`history:${userId}`) || [];
+    const history = await redis.get(key) || [];
 
     // 組合訊息
     const contents = [
@@ -69,7 +72,7 @@ async function handleMessage(event) {
       { role: 'model', parts: [{ text: aiReply }] },
     ].slice(-10);
 
-    await redis.set(`history:${userId}`, updatedHistory);
+    await redis.set(key, updatedHistory);
 
     await client.replyMessage({
       replyToken: event.replyToken,
