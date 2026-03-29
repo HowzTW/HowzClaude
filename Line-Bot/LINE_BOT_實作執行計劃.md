@@ -412,48 +412,60 @@ git push -u origin main
 ## Phase 8：加入對話記憶（選做）
 **預計時間：1–2 小時**
 
-### 8-1 建立 Vercel KV 資料庫
-1. 在 Vercel 專案頁面 → 點選「Storage」
-2. 選「KV」→ 建立資料庫
-3. 連結到你的專案，Vercel 會自動加入環境變數
+### 8-1 建立 Upstash Redis 資料庫
+> ⚠️ Vercel 已下架內建 KV，現改由 Marketplace 的 Upstash 提供相同功能。
 
-### 8-2 安裝 KV 套件
+1. 在 Vercel 專案頁面 → 點選「Storage」
+2. 在 Marketplace 區塊選「**Upstash**」→ 點選「Create」
+3. 選擇「**Redis**」，建立資料庫（選免費方案）
+4. 連結到你的專案，Vercel 會自動加入 `KV_REST_API_URL` 和 `KV_REST_API_TOKEN` 環境變數
+
+### 8-2 安裝 Upstash Redis 套件
 ```bash
-npm install @vercel/kv
+npm install @upstash/redis
 ```
 
 ### 8-3 修改程式碼加入記憶功能
+在檔案最上方加入：
 ```javascript
-const { kv } = require('@vercel/kv');
+const { Redis } = require('@upstash/redis');
 
+const redis = new Redis({
+  url: process.env.KV_REST_API_URL,
+  token: process.env.KV_REST_API_TOKEN,
+});
+```
+
+將 `handleMessage` 函式替換為：
+```javascript
 async function handleMessage(event) {
   const userId = event.source.userId;
   const userMessage = event.message.text;
 
   // 取出該使用者的對話歷史
-  let history = await kv.get(`history:${userId}`) || [];
+  const history = await redis.get(`history:${userId}`) || [];
 
   // 組合訊息
-  const messages = [
+  const contents = [
     ...history,
-    { role: 'user', parts: [{ text: userMessage }] }
+    { role: 'user', parts: [{ text: userMessage }] },
   ];
 
   const model = genAI.getGenerativeModel({ model: 'gemini-2.5-flash' });
   const result = await model.generateContent({
     systemInstruction: SYSTEM_PROMPT,
-    contents: messages,
+    contents,
   });
 
   const aiReply = result.response.text();
 
   // 更新歷史（只保留最近 10 則）
   const updatedHistory = [
-    ...messages,
-    { role: 'model', parts: [{ text: aiReply }] }
+    ...contents,
+    { role: 'model', parts: [{ text: aiReply }] },
   ].slice(-10);
 
-  await kv.set(`history:${userId}`, updatedHistory);
+  await redis.set(`history:${userId}`, updatedHistory);
 
   await client.replyMessage({
     replyToken: event.replyToken,
@@ -473,6 +485,7 @@ async function handleMessage(event) {
 | AI 回應錯誤（方案 A） | Gemini API Key 錯誤或額度用完 | 確認 Key 正確；額度用完等隔天重置 |
 | AI 回應錯誤（方案 B） | OpenRouter API Key 錯誤或 rate limit | 確認 Key 正確；稍等再試 |
 | 回應很慢 | Vercel 免費版冷啟動 | 正常現象，付費版可改善 |
+| 對話記憶失效 | Upstash 環境變數未設定 | 確認 Vercel 有 `KV_REST_API_URL` 和 `KV_REST_API_TOKEN` |
 
 ---
 
