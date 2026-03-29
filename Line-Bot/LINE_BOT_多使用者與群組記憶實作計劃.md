@@ -247,6 +247,66 @@ app.post('/webhook', line.middleware(config), async (req, res) => {
 
 ---
 
+## 實作踩坑記錄
+
+### 坑 1：Vercel Serverless 冷啟動時不能呼叫外部 API
+
+**症狀：** Bot 在群組中完全不回應，Vercel Logs 出現：
+```
+取得 Bot userId 失敗: TypeError: fetch failed ... write ETIMEDOUT
+```
+
+**原因：** 原本設計在模組啟動時就呼叫 `getBotInfo()` 取得 Bot 的 userId：
+```javascript
+// ❌ 錯誤做法：模組載入時呼叫外部 API
+let BOT_USER_ID = null;
+async function initBotUserId() {
+  const info = await client.getBotInfo();  // Vercel 冷啟動時網路尚未就緒，ETIMEDOUT
+  BOT_USER_ID = info.userId;
+}
+initBotUserId();  // 這裡失敗 → BOT_USER_ID 永遠是 null → mention 比對永遠 false
+```
+
+Vercel Serverless Function 在冷啟動階段，外部網路連線尚未就緒，此時呼叫 LINE API 會 timeout。
+
+**解法：改成懶加載，收到請求時才呼叫，之後快取：**
+```javascript
+// ✅ 正確做法：懶加載
+let BOT_USER_ID = null;
+async function getBotUserId() {
+  if (!BOT_USER_ID) {
+    const info = await client.getBotInfo();
+    BOT_USER_ID = info.userId;
+  }
+  return BOT_USER_ID;
+}
+
+// isMentioned 改為 async，實際用到時才呼叫
+async function isMentioned(event) {
+  const mention = event.message.mention;
+  if (mention && mention.mentionees) {
+    const botId = await getBotUserId();  // 第一次請求時才抓，之後用快取
+    return mention.mentionees.some((m) => m.type === 'user' && m.userId === botId);
+  }
+  return false;
+}
+
+// Webhook 裡記得加 await
+if (await isMentioned(event)) { ... }
+```
+
+---
+
+### 坑 2：Debug log 讓 Bug 消失，移除後又復發
+
+**症狀：** 加了 debug logging 後重新部署，群組 @ 突然正常了。以為問題解決，移除 log 後又故障。
+
+**原因：** 加 debug log 後重新部署剛好在網路穩定的時候觸發冷啟動，`initBotUserId()` 成功執行，`BOT_USER_ID` 被設定好了。移除 log 後又遇到冷啟動 timeout，`BOT_USER_ID` 又回到 null。
+
+**教訓：** 若問題「加了 debug 就好、移除就壞」，通常是**時序問題（race condition）或初始化時機問題**，而不是 log 本身造成的差異。
+
+---
+
 ## 注意事項
 
 ### Bot 被邀請進群組的事件
