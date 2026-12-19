@@ -4,7 +4,8 @@
   "description": "",
   "main": "index.js",
   "scripts": {
-    "test": "node --test receiver.test.js grant.test.js"
+    "test": "node --test receiver.test.js grant.test.js",
+    "vercel-build": "node approve-first.js"
   },
   "keywords": [],
   "author": "",
