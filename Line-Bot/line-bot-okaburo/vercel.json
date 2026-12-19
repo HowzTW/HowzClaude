@@ -16,9 +16,17 @@
     {
       "src": "oauth.js",
       "use": "@vercel/node"
+    },
+    {
+      "src": "pair-key.js",
+      "use": "@vercel/node"
     }
   ],
   "routes": [
+    {
+      "src": "/pair-key/?$",
+      "dest": "/pair-key.js"
+    },
     {
       "src": "/(\\.well-known/oauth-authorization-server|oauth/(authorize|token|revoke))$",
       "dest": "/oauth.js"
