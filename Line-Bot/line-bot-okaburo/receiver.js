@@ -1,6 +1,12 @@
 'use strict';
 
-// Stateless verifier. No bot, database, storage or analytics imports.
+const owner = require('./grant');
+const statusTool = {
+  name: 'check_connection', description: 'Check owner pairing only. No file access or messaging.',
+  inputSchema: {type:'object',properties:{},additionalProperties:false},
+  securitySchemes: [{type:'oauth2',scopes:['cards:verify']}],
+  annotations:{readOnlyHint:true,destructiveHint:false,idempotentHint:true,openWorldHint:false}
+};
 const { createHash } = require('node:crypto');
 const { PNG } = require('pngjs');
 const fields = ['first', 'second', 'third'];
@@ -55,6 +61,11 @@ function inspect(bytes) {
 }
 
 function settings(env) {
+  if (owner.available(env)) {
+    const host = env.OKABURO_FILE_HOST;
+    return {origin:owner.origin, issuer:owner.origin, resource:owner.resource,
+      local:true, host:host && /^[a-z0-9.-]+$/.test(host) ? host : null};
+  }
   if (env.VERCEL_ENV !== 'preview' && !(env.VERCEL_ENV === 'production' && env.OKABURO_ENABLE_OAUTH === 'true')) return null;
   try {
     const { OKABURO_ORIGIN: origin, OKABURO_ISSUER: issuer,
@@ -70,6 +81,10 @@ function settings(env) {
 
 function metadata(req, res) {
   const config = settings(process.env);
+  if (config?.local && req.headers.host !== new URL(owner.origin).host) {
+    res.statusCode = 404;
+    return res.end();
+  }
   if (!config || req.method !== 'GET') {
     res.statusCode = config ? 405 : 404;
     return res.end();
@@ -85,6 +100,7 @@ function receiver(env, download, testKey) {
   return async (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
     const stop = code => { res.statusCode = code; res.end(); };
+    if (config?.local && req.headers.host !== new URL(owner.origin).host) return stop(404);
     if (req.headers.origin && req.headers.origin !== config?.origin) return stop(403);
     if (req.method !== 'POST') { res.setHeader('Allow', 'POST'); return stop(405); }
     if (req.headers['content-type']?.split(';')[0].trim() !== 'application/json') return stop(415);
@@ -113,7 +129,7 @@ function receiver(env, download, testKey) {
           capabilities: { tools: {} }, serverInfo: { name: 'okaburo', version: '0.1.0' }
         } });
       case 'ping': return reply({ result: {} });
-      case 'tools/list': return reply({ result: { tools: config ? [tool] : [] } });
+      case 'tools/list': return reply({ result: { tools: config?.local ? (config.host ? [statusTool,tool] : [statusTool]) : config ? [tool] : [] } });
       case 'tools/call': break;
       default: return fail(-32601, 'Unknown method');
     }
@@ -128,7 +144,17 @@ function receiver(env, download, testKey) {
     };
     const match = /^Bearer ([^ ]+)$/i.exec(req.headers.authorization || '');
     if (!match) return reject(401);
-    try {
+    if (config.local) {
+      try {
+        if (!await owner.grant(env).valid(match[1])) return reject(401);
+      } catch { return stop(503); }
+      if (params.name === statusTool.name) {
+        return reply({result:{content:[{type:'text',text:JSON.stringify({
+          paired:true, fileHostConfigured:!!host, delivery:false
+        })}]}});
+      }
+      if (!host) return fail(-32602, 'Image origin not configured');
+    } else try {
       const { jwtVerify, createRemoteJWKSet } = await import('jose');
       keys ||= createRemoteJWKSet(new URL(jwks), { timeoutDuration: 4000 });
       const { payload } = await jwtVerify(match[1], keys, {

@@ -1,21 +1,19 @@
-# 岡武郎三張小卡接收測試
+# 岡武郎私人驗圖服務
 
-在此目錄使用 Node.js 22 或 24 跑 npm ci 與 npm test。測試使用合成 PNG 和模擬下載，不必連接 LINE。
+正式站入口 https://line-bot-okaburo.vercel.app/mcp 。不會呼叫 LINE、保存圖片或讀取聊天紀錄。原有 /webhook 獨立運行。
 
-## 預覽環境
+## 個人配對
 
-POST /mcp 是獨立的無狀態 JSON-RPC 測試入口。它不會啟動 LINE 或 Redis，也不會儲存檔案。原本的 /webhook 仍然存在，請勿將 LINE 指向預覽網址。
+在 Vercel Production 設定 OKABURO_OWNER_KEY（密碼管理器產生的獨立隨機密碼，至少 32 字元，標為 Sensitive），並重新部署。不要放到 Git、排程或對話。沿用 KV_REST_API_URL 和 KV_REST_API_TOKEN。若資料庫不可用，配對不會完成。
 
-此服務只實作 OAuth 資源伺服器，不提供登入或簽發權杖。預設關閉。下列五項必須全部設定。Production 額外要求 OKABURO_ENABLE_OAUTH=true。未設定時允許 MCP 握手，工具清單為空，拒絕執行。
+這是單一擁有者實作，僅接受 ChatGPT 官方 CIMD 用戶端、固定回呼及 S256 PKCE。只從自己發起的 ChatGPT 連線開啟配對頁，確認網址完全相符才輸入專用密碼。每次新配對會取代前一次。密碼只用於配對，不能直接操作 MCP。首次先用 check_connection 確認配對。若需驗圖，確認可信任的 ChatGPT 下載主機，再設定 OKABURO_FILE_HOST（精確主機名稱，不加協定與路徑），重新部署。禁止重新導向。
 
-- OKABURO_ORIGIN 為固定的 HTTPS 服務來源，不含末尾斜線。權杖的 aud 必須包含此來源加 /mcp。
-- OKABURO_ISSUER 為受信任的 OAuth 2.1 簽發者，需與 iss 完全一致。
-- OKABURO_JWKS_URL 為該簽發者官方公布的 HTTPS 公鑰位置。
-- OKABURO_SUBJECT 限定唯一使用者的穩定 sub，勿使用電子郵件替代。
-- OKABURO_FILE_HOST 填入經確認的 ChatGPT 檔案下載主機名稱，限單一可信公開網域，不加協定、路徑或萬用字元。不接受重新導向。
+存取權杖有效 10 分鐘，更新權杖每次使用後輪替，閒置 30 天失效。Redis 只使用 okaburo:verify:v1: 命名空間，保存短期配對資料與權杖雜湊，並以單鍵原子操作進行更新。支援 /oauth/revoke。移除或更換專用密碼並重新部署會停用舊配對，勿恢復舊值。未配對前不要排定自動配送。
 
-工具 verify_three_cards 的 first、second、third 都是 openai/fileParams 檔案物件。每個物件含 file_id、download_url，可附 file_name、mime_type。不要把網址寫入紀錄。只接受 1536×2048、8 位元、非交錯 RGB 或 RGBA PNG，每張最多 10,000,000 位元組。依序取圖，總下載逾時 20 秒。回傳每張的寬、高、檔案位元組數及 RGBA 像素 SHA-256，三張像素須不同。
+另保留外部簽發者模式。若未使用個人配對，需設定 OKABURO_ORIGIN、OKABURO_ISSUER、OKABURO_JWKS_URL、OKABURO_SUBJECT、OKABURO_FILE_HOST，正式站額外要求 OKABURO_ENABLE_OAUTH=true。建議一次只選用一種模式。
 
-GET /.well-known/oauth-protected-resource/mcp 提供探索資料。權杖須有 cards:verify 範圍、iat 及 exp，限 RS256 或 ES256，最長接受簽發後一小時。只接受服務端 POST 與 JSON 回應。舊的 OKABURO_TEST_TOKEN 已停用。
+工具 verify_three_cards 接收 first、second、third 三個檔案物件。只接受 1536×2048、8 位元非交錯 RGB/RGBA PNG，每張不超過 10 MB。只回傳尺寸、大小與像素摘要。
 
-Vercel 預覽部署保護獨立於 OAuth。若出現 Protected deployment，請求尚未到達上述路由。不要將保護密鑰放在 URL、Git 或對話中。啟用前確認受保護站點的授權通道、ChatGPT 重新授權與下載主機。測試使用臨時金鑰和模擬下載，不代表外部授權完成。
+## 驗證
+
+使用 Node.js 22 或 24，執行 npm ci 和 npm test。測試使用暫時金鑰、模擬資料庫和下載，實際登入、更新、撤銷及排程需另外驗證。
