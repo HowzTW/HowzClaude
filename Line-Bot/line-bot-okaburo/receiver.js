@@ -146,7 +146,7 @@ function receiver(env, download, testKey) {
           capabilities: { tools: {} }, serverInfo: { name: 'okaburo', version: '0.1.0' }
         } });
       case 'ping': return reply({ result: {} });
-      case 'tools/list': return reply({ result: { tools: config?.local ? (config.host ? [statusTool,tool,prep,push] : [statusTool,sourceTool]) : config ? [tool] : [] } });
+      case 'tools/list': return reply({ result: { tools: config?.local ? (config.host ? [{...statusTool,description:'Check pairing, daily LINE consent and batch status.', securitySchemes:dailyAuth},{...tool,securitySchemes:dailyAuth,_meta:{...tool._meta,securitySchemes:dailyAuth}},prep,push] : [statusTool,sourceTool]) : config ? [tool] : [] } });
       case 'tools/call': break;
       default: return fail(-32601, 'Unknown method');
     }
