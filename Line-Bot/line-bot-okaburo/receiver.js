@@ -30,6 +30,13 @@ const tool = {
   _meta: { securitySchemes, 'openai/fileParams': fields },
   annotations: { readOnlyHint: true, openWorldHint: true, destructiveHint: false, idempotentHint: true }
 };
+const sourceTool = {
+  ...tool, name: 'inspect_card_source',
+  description: 'Report only the HTTPS hostname of one ChatGPT card file reference. No download, storage or messaging.',
+  inputSchema: {type:'object', additionalProperties:false, required:['card'], properties:{card:file}},
+  _meta: {securitySchemes, 'openai/fileParams':['card']},
+  annotations: statusTool.annotations
+};
 const versions = ['2025-11-25', '2025-06-18', '2025-03-26'];
 
 function check(condition) {
@@ -129,7 +136,7 @@ function receiver(env, download, testKey) {
           capabilities: { tools: {} }, serverInfo: { name: 'okaburo', version: '0.1.0' }
         } });
       case 'ping': return reply({ result: {} });
-      case 'tools/list': return reply({ result: { tools: config?.local ? (config.host ? [statusTool,tool] : [statusTool]) : config ? [tool] : [] } });
+      case 'tools/list': return reply({ result: { tools: config?.local ? (config.host ? [statusTool,tool] : [statusTool,sourceTool]) : config ? [tool] : [] } });
       case 'tools/call': break;
       default: return fail(-32601, 'Unknown method');
     }
@@ -152,6 +159,19 @@ function receiver(env, download, testKey) {
         return reply({result:{content:[{type:'text',text:JSON.stringify({
           paired:true, fileHostConfigured:!!host, delivery:false
         })}]}});
+      }
+      if (!host && params.name === sourceTool.name) {
+        try {
+          const card = params.arguments?.card;
+          check(typeof card?.file_id === 'string' && card.file_id.trim());
+          check(typeof card.download_url === 'string');
+          const u = new URL(card.download_url);
+          check(u.protocol === 'https:' && !u.port && !u.username && !u.password && !u.hash);
+          check(/^[a-z0-9.-]+\.[a-z]{2,}$/.test(u.hostname));
+          return reply({result:{content:[{type:'text',text:JSON.stringify({
+            hostname:u.hostname, downloaded:false, delivery:false
+          })}]}});
+        } catch { return fail(-32602, 'Expected one HTTPS card reference'); }
       }
       if (!host) return fail(-32602, 'Image origin not configured');
     } else try {
