@@ -30,6 +30,15 @@ const tool = {
   _meta: { securitySchemes, 'openai/fileParams': fields },
   annotations: { readOnlyHint: true, openWorldHint: true, destructiveHint: false, idempotentHint: true }
 };
+const dailyAuth=[{type:'oauth2',scopes:['cards:daily']}];
+const dateField={date:{type:'string',description:'Taipei YYYY-MM-DD'}};
+const prep={...tool,name:'prepare_daily_cards',description:'Stage three dated PNGs in Redis for 24 hours for 自言自語. Does not send.',
+  securitySchemes:dailyAuth,_meta:{securitySchemes:dailyAuth,'openai/fileParams':fields},
+  inputSchema:{type:'object',additionalProperties:false,properties:{...tool.inputSchema.properties,...dateField},required:[...fields,'date']},
+  annotations:{...tool.annotations,readOnlyHint:false}};
+const push={...prep,name:'send_daily_cards',description:'Send today’s three prepared cards once to LINE group 自言自語, 08:00–08:29 Taiwan.',
+  inputSchema:{type:'object',additionalProperties:false,properties:dateField,required:['date']},
+  _meta:{securitySchemes:dailyAuth},annotations:{...prep.annotations,destructiveHint:true}};
 const sourceTool = {
   ...tool, name: 'inspect_card_source',
   description: 'Report only the HTTPS hostname of one ChatGPT card file reference. No download, storage or messaging.',
@@ -99,7 +108,7 @@ function metadata(req, res) {
   }
   res.setHeader('Content-Type', 'application/json');
   res.end(JSON.stringify({ resource: config.resource, authorization_servers: [config.issuer],
-    scopes_supported: [scope], bearer_methods_supported: ['header'] }));
+    scopes_supported: config.local ? ['cards:daily'] : [scope], bearer_methods_supported: ['header'] }));
 }
 
 function receiver(env, download, testKey) {
@@ -137,14 +146,16 @@ function receiver(env, download, testKey) {
           capabilities: { tools: {} }, serverInfo: { name: 'okaburo', version: '0.1.0' }
         } });
       case 'ping': return reply({ result: {} });
-      case 'tools/list': return reply({ result: { tools: config?.local ? (config.host ? [statusTool,tool] : [statusTool,sourceTool]) : config ? [tool] : [] } });
+      case 'tools/list': return reply({ result: { tools: config?.local ? (config.host ? [statusTool,tool,prep,push] : [statusTool,sourceTool]) : config ? [tool] : [] } });
       case 'tools/call': break;
       default: return fail(-32601, 'Unknown method');
     }
     if (!config) return stop(503);
     const { origin, host, issuer, subject, resource, jwks } = config;
+    const staging=config.local && params.name===prep.name;
+    const sending=config.local && params.name===push.name;
     const challenge = 'Bearer resource_metadata="' + origin +
-      '/.well-known/oauth-protected-resource/mcp", scope="' + scope + '"';
+      '/.well-known/oauth-protected-resource/mcp", scope="' + (config.local?'cards:daily':scope) + '"';
     const reject = code => {
       res.setHeader('WWW-Authenticate', challenge +
         (code === 403 ? ', error="insufficient_scope"' : ''));
@@ -156,9 +167,17 @@ function receiver(env, download, testKey) {
       try {
         if (!await owner.grant(env).valid(match[1])) return reject(401);
       } catch { return stop(503); }
+      const daily=require('./daily');
+      const allowed=await owner.grant(env).valid(match[1],true);
+      if ((staging||sending)&&!allowed)return reject(403);
+      const report=x=>reply({result:{content:[{type:'text',text:JSON.stringify(x)}]}});
+      if (sending){
+        try{return report(await daily.send(env,params.arguments?.date))}
+        catch{return fail(-32603,'Check status before any retry')}
+      }
       if (params.name === statusTool.name) {
         return reply({result:{content:[{type:'text',text:JSON.stringify({
-          group:await require('./group-pair').status(env), paired:true, fileHostConfigured:!!host, delivery:false
+          group:await require('./group-pair').status(env), paired:true, fileHostConfigured:!!host, delivery:allowed, batch:await daily.status(env)
         })}]}});
       }
       if (!host && params.name === sourceTool.name) {
@@ -184,11 +203,11 @@ function receiver(env, download, testKey) {
       });
       if (typeof payload.scope !== 'string' || !payload.scope.split(' ').includes(scope)) return reject(403);
     } catch { return reject(401); }
-    if (params.name !== tool.name) return fail(-32602, 'Unknown tool');
+    if (!staging && params.name !== tool.name) return fail(-32602, 'Unknown tool');
     let urls;
     try {
       const args = params.arguments;
-      check(Object.keys(args).length === 3);
+      check(Object.keys(args).length === (staging?4:3));
       const ids = new Set();
       urls = fields.map(key => {
         const item = args[key];
@@ -198,13 +217,13 @@ function receiver(env, download, testKey) {
         check(typeof item.download_url === 'string');
         const u = new URL(item.download_url);
         check(u.protocol === 'https:' && (u.origin === 'https://' + host ||
-          (config.pilot && u.origin === 'https://sdmntprwestus3x01.oaiusercontent.com')) && !u.username && !u.password && !u.hash);
+          (config.pilot && !u.port && /^sdmnt[a-z0-9]+\.oaiusercontent\.com$/.test(u.hostname))) && !u.username && !u.password && !u.hash);
         return u.href;
       });
       check(new Set(urls).size === 3);
     } catch { return fail(-32602, 'Expected three distinct PNG files from the configured origin'); }
 
-    const cards = [];
+    const cards = [], files=[];
     const signal = AbortSignal.timeout(20000);
     try {
       for (const url of urls) {
@@ -212,13 +231,19 @@ function receiver(env, download, testKey) {
         check(response.status === 200);
         const size = response.headers.get('content-length');
         check(!size || Number(size) <= 10000000);
-        const card = inspect(await readLimited(response.body, 10000000));
+        const bytes=await readLimited(response.body,10000000);
+        const card=inspect(bytes);
+        if(staging)files.push(bytes);
         check(!cards.some(other => other.pixels === card.pixels));
         cards.push(card);
       }
     } catch {
       return reply({ result: { isError: true, content: [{ type: 'text',
         text: 'Download, decode or distinctness check failed at card ' + (cards.length + 1) }] } });
+    }
+    if(staging){
+      try{return reply({result:{content:[{type:'text',text:JSON.stringify(await require('./daily').stage(env,files,params.arguments.date))}]}})}
+      catch{return fail(-32603,'Staging failed')}
     }
     return reply({ result: { content: [{ type: 'text', text: JSON.stringify({ cards }) }] } });
   };

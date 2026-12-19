@@ -20,9 +20,17 @@
     {
       "src": "trial.js",
       "use": "@vercel/node"
+    },
+    {
+      "src": "daily.js",
+      "use": "@vercel/node"
     }
   ],
   "routes": [
+    {
+      "src": "/daily/.*",
+      "dest": "/daily.js"
+    },
     {
       "src": "/trial/.*",
       "dest": "/trial.js"

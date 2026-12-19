@@ -15,7 +15,7 @@ const metadata = {
   authorization_response_iss_parameter_supported: true, client_id_metadata_document_supported: true,
   response_types_supported: ['code'], grant_types_supported: ['authorization_code','refresh_token'],
   code_challenge_methods_supported: ['S256'], token_endpoint_auth_methods_supported: ['none'],
-  scopes_supported: [scope]
+  scopes_supported: [scope,'cards:daily']
 };
 
 function available(e) {
@@ -42,10 +42,10 @@ function grant(e, db = storeFor(e), clock = Date.now) {
   const prefix = 'okaburo:verify:v1:' + digest('namespace:' + e.OKABURO_OWNER_KEY) + ':';
   const key = prefix + 'session';
   const exchange = async (prior, next) => db('EVAL',swap,1,key,prior,next,2592000);
-  const valid = async value => {
+  const valid = async (value,daily=false) => {
     if (!good(value)) return false;
     const record = JSON.parse(await db('GET',key) || 'null');
-    return !!record && record.a === digest(value) && record.exp > clock();
+    return !!record && record.a === digest(value) && record.exp > clock() && (!daily || record.scope==='cards:daily');
   };
   async function handle(req,res) {
     res.setHeader('Cache-Control','no-store');
@@ -66,20 +66,20 @@ function grant(e, db = storeFor(e), clock = Date.now) {
       const q = url.searchParams;
       if (q.get('client_id') !== client || q.get('redirect_uri') !== callback ||
           q.get('response_type') !== 'code' || q.get('resource') !== resource ||
-          q.get('scope') !== scope || q.get('code_challenge_method') !== 'S256' ||
+          ![scope,'cards:daily'].includes(q.get('scope')) || q.get('code_challenge_method') !== 'S256' ||
           !good(q.get('code_challenge')) || !q.get('state') || q.get('state').length > 2048) return bad();
       // Preserve query only in a short-lived server-side transaction.
       const nonce = random();
       await db('SET',prefix+'consent:'+digest(nonce),JSON.stringify({
-        state:q.get('state'), challenge:q.get('code_challenge')
+        scope:q.get('scope'),state:q.get('state'), challenge:q.get('code_challenge')
       }),'EX',300);
       // Keep Origin on same-origin form POSTs without sending OAuth query parameters.
       res.setHeader('Referrer-Policy','strict-origin');
       res.setHeader('Content-Type','text/html; charset=utf-8');
       res.setHeader('Set-Cookie','__Host-okaburo='+nonce+'; Secure; HttpOnly; SameSite=Strict; Path=/; Max-Age=300');
       return res.end(`<!doctype html><html lang="zh-Hant"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>岡武郎授權</title><h1>授權 ChatGPT 驗證小卡</h1>
-<p>僅限由你從 ChatGPT 主動發起的連線。允許檢查圖片，無法傳送 LINE 訊息。配對成功會取代先前的連線。閒置 30 天後失效。</p>
+<title>岡武郎授權</title><h1>授權 ChatGPT ${q.get('scope')==='cards:daily'?'每日傳送小卡':'驗證小卡'}</h1>
+<p>僅限由你從 ChatGPT 主動發起的連線。${q.get('scope')==='cards:daily'?'允許驗圖、暫存 24 小時，每天台灣時間 08:00 至 08:29 可傳送一次三張圖到「自言自語」。':'允許檢查圖片，無法傳送 LINE 訊息。'}配對成功會取代先前的連線。閒置 30 天後失效。</p>
 <form method="post" action="/oauth/authorize">
 <input type="hidden" name="nonce" value="${nonce}">
 <label>岡武郎專用配對密碼 <input type="password" name="key" required autocomplete="off"></label>
@@ -102,9 +102,9 @@ function grant(e, db = storeFor(e), clock = Date.now) {
       const pending = await db('GETDEL',prefix+'consent:'+digest(body.nonce));
       if (!pending || typeof body.key !== 'string' ||
           !timingSafeEqual(Buffer.from(digest(body.key)),Buffer.from(digest(e.OKABURO_OWNER_KEY)))) return json(403,{error:'access_denied'});
-      const { state,challenge } = JSON.parse(pending);
+      const { state,challenge,scope:chosen } = JSON.parse(pending);
       const code = random();
-      await db('SET',prefix+'code:'+digest(code),challenge,'EX',90);
+      await db('SET',prefix+'code:'+digest(code),JSON.stringify({challenge,chosen}),'EX',90);
       const redirect = new URL(callback);
       redirect.search = new URLSearchParams({code,state,iss:origin});
       res.statusCode = 303;
@@ -120,20 +120,24 @@ function grant(e, db = storeFor(e), clock = Date.now) {
       return json(200,{});
     }
     if (path !== '/oauth/token' || body.resource !== resource ||
-        (body.scope !== undefined && body.scope !== scope)) return bad();
+        (body.scope !== undefined && ![scope,'cards:daily'].includes(body.scope))) return bad();
     const access = random(), refresh = random();
-    const record = JSON.stringify({a:digest(access), r:digest(refresh), exp:clock()+600000});
+    let chosen;
+    const record = () => JSON.stringify({scope:chosen,a:digest(access), r:digest(refresh), exp:clock()+600000});
     if (body.grant_type === 'authorization_code') {
       if (body.redirect_uri !== callback || !good(body.code) ||
           !/^[A-Za-z0-9._~-]{43,128}$/.test(body.code_verifier || '')) return bad();
       const challenge = await db('GETDEL',prefix+'code:'+digest(body.code));
-      if (challenge !== digest(body.code_verifier)) return bad('invalid_grant');
-      await db('SET',key,record,'EX',2592000);
+      const issued=JSON.parse(challenge||'null');
+      chosen=issued?.chosen;
+      if (!chosen || (body.scope && body.scope!==chosen) || issued.challenge !== digest(body.code_verifier)) return bad('invalid_grant');
+      await db('SET',key,record(),'EX',2592000);
     } else if (body.grant_type === 'refresh_token' && good(body.refresh_token)) {
       const prior = await db('GET',key);
-      if (!prior || JSON.parse(prior).r !== digest(body.refresh_token) || !(await exchange(prior,record))) return bad('invalid_grant');
+      chosen=JSON.parse(prior||'null')?.scope||scope;
+      if ((body.scope && body.scope!==chosen) || !prior || JSON.parse(prior).r !== digest(body.refresh_token) || !(await exchange(prior,record()))) return bad('invalid_grant');
     } else return bad('unsupported_grant_type');
-    return json(200,{access_token:access,refresh_token:refresh,token_type:'Bearer',expires_in:600,scope});
+    return json(200,{access_token:access,refresh_token:refresh,token_type:'Bearer',expires_in:600,scope:chosen});
   }
   return {handle,valid};
 }
