@@ -1,5 +1,39 @@
 {
   "version": 2,
-  "builds": [{ "src": "index.js", "use": "@vercel/node" }],
-  "routes": [{ "src": "/(.*)", "dest": "index.js" }]
+  "builds": [
+    {
+      "src": "index.js",
+      "use": "@vercel/node"
+    },
+    {
+      "src": "receiver.js",
+      "use": "@vercel/node"
+    },
+    {
+      "src": "metadata.js",
+      "use": "@vercel/node"
+    },
+    {
+      "src": "card-test.js",
+      "use": "@vercel/node"
+    }
+  ],
+  "routes": [
+    {
+      "src": "/card-test$",
+      "dest": "/card-test.js"
+    },
+    {
+      "src": "/\\.well-known/oauth-protected-resource(/mcp)?$",
+      "dest": "/metadata.js"
+    },
+    {
+      "src": "/mcp/?$",
+      "dest": "/receiver.js"
+    },
+    {
+      "src": "/(.*)",
+      "dest": "index.js"
+    }
+  ]
 }
