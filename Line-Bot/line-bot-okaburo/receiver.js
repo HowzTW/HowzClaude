@@ -158,7 +158,7 @@ function receiver(env, download, testKey) {
       } catch { return stop(503); }
       if (params.name === statusTool.name) {
         return reply({result:{content:[{type:'text',text:JSON.stringify({
-          paired:true, fileHostConfigured:!!host, delivery:false
+          group:await require('./group-pair').status(env), paired:true, fileHostConfigured:!!host, delivery:false
         })}]}});
       }
       if (!host && params.name === sourceTool.name) {

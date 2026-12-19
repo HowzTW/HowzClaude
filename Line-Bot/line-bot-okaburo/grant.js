@@ -137,4 +137,4 @@ function grant(e, db = storeFor(e), clock = Date.now) {
   }
   return {handle,valid};
 }
-module.exports = {grant,available,origin,resource,metadata};
+module.exports = {grant,available,origin,resource,metadata,storeFor};

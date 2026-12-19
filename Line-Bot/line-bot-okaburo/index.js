@@ -74,6 +74,11 @@ app.post('/webhook', line.middleware(config), async (req, res) => {
   const events = req.body.events;
   for (const event of events) {
     if (event.type === 'message' && event.message.type === 'text') {
+      if (event.message.text.trim().startsWith('/配對')) {
+        try { await require('./group-pair').capture(event, client); }
+        catch { return res.status(503).end(); }
+        continue;
+      }
       if (event.source.type === 'user') {
         await handlePrivateMessage(event);
       } else if (event.source.type === 'group') {
