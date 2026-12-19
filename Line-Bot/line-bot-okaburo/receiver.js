@@ -1,7 +1,7 @@
 'use strict';
 
 // Stateless preview only. No bot, database, storage or analytics imports.
-const { createHash, timingSafeEqual } = require('node:crypto');
+const { createHash } = require('node:crypto');
 const { PNG } = require('pngjs');
 const fields = ['first', 'second', 'third'];
 const file = {
@@ -11,6 +11,8 @@ const file = {
     file_name: { type: 'string' }, mime_type: { type: 'string' }
   }
 };
+const scope = 'cards:verify';
+const securitySchemes = [{ type: 'oauth2', scopes: [scope] }];
 const tool = {
   name: 'verify_three_cards',
   description: 'Verify three distinct 1536x2048 PNG cards in memory. No storage or delivery.',
@@ -18,7 +20,8 @@ const tool = {
     type: 'object', additionalProperties: false, required: fields,
     properties: Object.fromEntries(fields.map(key => [key, file]))
   },
-  _meta: { 'openai/fileParams': fields },
+  securitySchemes,
+  _meta: { securitySchemes, 'openai/fileParams': fields },
   annotations: { readOnlyHint: true, openWorldHint: true, destructiveHint: false, idempotentHint: true }
 };
 const versions = ['2025-11-25', '2025-06-18', '2025-03-26'];
@@ -51,18 +54,58 @@ function inspect(bytes) {
     pixels: createHash('sha256').update(data).digest('hex') };
 }
 
-function receiver(env, download) {
+function settings(env) {
+  if (env.VERCEL_ENV !== 'preview') return null;
+  try {
+    const { OKABURO_ORIGIN: origin, OKABURO_ISSUER: issuer,
+      OKABURO_JWKS_URL: jwks, OKABURO_SUBJECT: subject, OKABURO_FILE_HOST: host } = env;
+    for (const url of [origin, issuer, jwks]) {
+      const u = new URL(url);
+      check(u.protocol === 'https:' && !u.username && !u.password && !u.hash && !u.search);
+    }
+    check(new URL(origin).origin === origin && subject?.trim() && host && /^[a-z0-9.-]+$/.test(host));
+    return { origin, issuer, jwks, subject, host, resource: origin + '/mcp' };
+  } catch { return null; }
+}
+
+function metadata(req, res) {
+  const config = settings(process.env);
+  if (!config || req.method !== 'GET') {
+    res.statusCode = config ? 405 : 404;
+    return res.end();
+  }
+  res.setHeader('Content-Type', 'application/json');
+  res.end(JSON.stringify({ resource: config.resource, authorization_servers: [config.issuer],
+    scopes_supported: [scope], bearer_methods_supported: ['header'] }));
+}
+
+function receiver(env, download, testKey) {
+  const config = settings(env);
+  let keys = testKey;
   return async (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
     const stop = code => { res.statusCode = code; res.end(); };
-    const token = env.OKABURO_TEST_TOKEN;
-    const host = env.OKABURO_FILE_HOST;
-    if (env.VERCEL_ENV !== 'preview' || !token || token.length < 32 ||
-        !host || !/^[a-z0-9.-]+$/.test(host)) return stop(404);
-    if (req.headers.origin) return stop(403);
-    const supplied = Buffer.from(req.headers.authorization || '');
-    const expected = Buffer.from('Bearer ' + token);
-    if (supplied.length !== expected.length || !timingSafeEqual(supplied, expected)) return stop(401);
+    if (!config) return stop(404);
+    const { origin, host, issuer, subject, resource, jwks } = config;
+    if (req.headers.origin && req.headers.origin !== origin) return stop(403);
+    const challenge = 'Bearer resource_metadata="' + origin +
+      '/.well-known/oauth-protected-resource/mcp", scope="' + scope + '"';
+    const reject = code => {
+      res.setHeader('WWW-Authenticate', challenge +
+        (code === 403 ? ', error="insufficient_scope"' : ''));
+      return stop(code);
+    };
+    const match = /^Bearer ([^ ]+)$/i.exec(req.headers.authorization || '');
+    if (!match) return reject(401);
+    try {
+      const { jwtVerify, createRemoteJWKSet } = await import('jose');
+      keys ||= createRemoteJWKSet(new URL(jwks), { timeoutDuration: 4000 });
+      const { payload } = await jwtVerify(match[1], keys, {
+        issuer, audience: resource, subject, algorithms: ['RS256', 'ES256'],
+        requiredClaims: ['exp', 'iat'], maxTokenAge: '1h'
+      });
+      if (typeof payload.scope !== 'string' || !payload.scope.split(' ').includes(scope)) return reject(403);
+    } catch { return reject(401); }
     if (req.method !== 'POST') { res.setHeader('Allow', 'POST'); return stop(405); }
     if (req.headers['content-type']?.split(';')[0].trim() !== 'application/json') return stop(415);
 
@@ -135,3 +178,5 @@ function receiver(env, download) {
 
 module.exports = receiver(process.env, globalThis.fetch);
 module.exports.receiver = receiver;
+
+module.exports.metadata = metadata;

@@ -6,11 +6,16 @@
 
 POST /mcp 是獨立的無狀態 JSON-RPC 測試入口。它不會啟動 LINE 或 Redis，也不會儲存檔案。原本的 /webhook 仍然存在，請勿將 LINE 指向預覽網址。
 
-僅於 Vercel Preview 且設定以下兩個測試分支專用變數時開放。未設定會回傳 404。
+此分支只實作 OAuth 資源伺服器，不提供登入或簽發權杖。預設關閉。以下五項只設定於此測試分支的 Preview，禁止使用正式版金鑰。
 
-- OKABURO_TEST_TOKEN 使用獨立隨機密鑰，至少 32 字元。只透過支援安全憑證設定的用戶端提供 Authorization Bearer 標頭。不要使用 LINE 金鑰或將密鑰貼進對話。
+- OKABURO_ORIGIN 為固定的 HTTPS 服務來源，不含末尾斜線。權杖的 aud 必須包含此來源加 /mcp。
+- OKABURO_ISSUER 為受信任的 OAuth 2.1 簽發者，需與 iss 完全一致。
+- OKABURO_JWKS_URL 為該簽發者官方公布的 HTTPS 公鑰位置。
+- OKABURO_SUBJECT 限定唯一使用者的穩定 sub，勿使用電子郵件替代。
 - OKABURO_FILE_HOST 填入經確認的 ChatGPT 檔案下載主機名稱，限單一可信公開網域，不加協定、路徑或萬用字元。不接受重新導向。
 
 工具 verify_three_cards 的 first、second、third 都是 openai/fileParams 檔案物件。每個物件含 file_id、download_url，可附 file_name、mime_type。不要把網址寫入紀錄。只接受 1536×2048、8 位元、非交錯 RGB 或 RGBA PNG，每張最多 10,000,000 位元組。依序取圖，總下載逾時 20 秒。回傳每張的寬、高、檔案位元組數及 RGBA 像素 SHA-256，三張像素須不同。
 
-此原型只提供 POST 與 JSON 回應，不含 OAuth、瀏覽器跨來源或 SSE。需另行驗證預覽保護、用戶端驗證方式、實際檔案網址與排程授權相容性。未確認前請保持關閉。測試結束後移除預覽密鑰。
+GET /.well-known/oauth-protected-resource/mcp 提供探索資料。權杖須有 cards:verify 範圍、iat 及 exp，限 RS256 或 ES256，最長接受簽發後一小時。只接受服務端 POST 與 JSON 回應。舊的 OKABURO_TEST_TOKEN 已停用。
+
+Vercel 預覽部署保護獨立於 OAuth。若出現 Protected deployment，請求尚未到達上述路由。不要將保護密鑰放在 URL、Git 或對話中。啟用前確認受保護站點的授權通道、ChatGPT 重新授權與下載主機。測試使用臨時金鑰和模擬下載，不代表外部授權完成。

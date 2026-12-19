@@ -8,9 +8,17 @@
     {
       "src": "receiver.js",
       "use": "@vercel/node"
+    },
+    {
+      "src": "metadata.js",
+      "use": "@vercel/node"
     }
   ],
   "routes": [
+    {
+      "src": "/\\.well-known/oauth-protected-resource(/mcp)?$",
+      "dest": "/metadata.js"
+    },
     {
       "src": "/mcp/?$",
       "dest": "/receiver.js"
