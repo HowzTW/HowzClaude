@@ -69,9 +69,10 @@ function inspect(bytes) {
 
 function settings(env) {
   if (owner.available(env)) {
-    const host = env.OKABURO_FILE_HOST;
+    const pilot = env.VERCEL_ENV === 'production' && env.OKABURO_FILE_HOST === undefined;
+    const host = pilot ? 'sdmntprnznorth.oaiusercontent.com' : env.OKABURO_FILE_HOST;
     return {origin:owner.origin, issuer:owner.origin, resource:owner.resource,
-      local:true, host:host && /^[a-z0-9.-]+$/.test(host) ? host : null};
+      local:true, pilot, host:host && /^[a-z0-9.-]+$/.test(host) ? host : null};
   }
   if (env.VERCEL_ENV !== 'preview' && !(env.VERCEL_ENV === 'production' && env.OKABURO_ENABLE_OAUTH === 'true')) return null;
   try {
@@ -196,7 +197,8 @@ function receiver(env, download, testKey) {
         check(item.mime_type === undefined || item.mime_type === 'image/png');
         check(typeof item.download_url === 'string');
         const u = new URL(item.download_url);
-        check(u.origin === 'https://' + host && !u.username && !u.password && !u.hash);
+        check(u.protocol === 'https:' && (u.origin === 'https://' + host ||
+          (config.pilot && u.origin === 'https://sdmntprwestus3x01.oaiusercontent.com')) && !u.username && !u.password && !u.hash);
         return u.href;
       });
       check(new Set(urls).size === 3);
