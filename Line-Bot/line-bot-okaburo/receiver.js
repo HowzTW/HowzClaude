@@ -1,0 +1,137 @@
+'use strict';
+
+// Stateless preview only. No bot, database, storage or analytics imports.
+const { createHash, timingSafeEqual } = require('node:crypto');
+const { PNG } = require('pngjs');
+const fields = ['first', 'second', 'third'];
+const file = {
+  type: 'object', required: ['download_url', 'file_id'],
+  properties: {
+    download_url: { type: 'string' }, file_id: { type: 'string' },
+    file_name: { type: 'string' }, mime_type: { type: 'string' }
+  }
+};
+const tool = {
+  name: 'verify_three_cards',
+  description: 'Verify three distinct 1536x2048 PNG cards in memory. No storage or delivery.',
+  inputSchema: {
+    type: 'object', additionalProperties: false, required: fields,
+    properties: Object.fromEntries(fields.map(key => [key, file]))
+  },
+  _meta: { 'openai/fileParams': fields },
+  annotations: { readOnlyHint: true, openWorldHint: true, destructiveHint: false, idempotentHint: true }
+};
+const versions = ['2025-11-25', '2025-06-18', '2025-03-26'];
+
+function check(condition) {
+  if (!condition) throw new Error('invalid input');
+}
+
+async function readLimited(stream, limit) {
+  const parts = [];
+  let length = 0;
+  for await (const part of stream) {
+    length += part.length;
+    check(length <= limit);
+    parts.push(part);
+  }
+  return Buffer.concat(parts, length);
+}
+
+function inspect(bytes) {
+  check(bytes.length >= 45 && bytes.length <= 10000000);
+  check(bytes.subarray(0, 16).toString('hex') === '89504e470d0a1a0a0000000d49484452');
+  check(bytes.readUInt32BE(16) === 1536 && bytes.readUInt32BE(20) === 2048);
+  // Limit the decoder to regular non-interlaced 8-bit RGB/RGBA cards.
+  check(bytes[24] === 8 && [2, 6].includes(bytes[25]) && bytes[28] === 0);
+  check(bytes.subarray(-12).toString('hex') === '0000000049454e44ae426082');
+  const { width, height, data } = PNG.sync.read(bytes, { checkCRC: true });
+  check(data.length === 1536 * 2048 * 4);
+  return { width, height, bytes: bytes.length,
+    pixels: createHash('sha256').update(data).digest('hex') };
+}
+
+function receiver(env, download) {
+  return async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const stop = code => { res.statusCode = code; res.end(); };
+    const token = env.OKABURO_TEST_TOKEN;
+    const host = env.OKABURO_FILE_HOST;
+    if (env.VERCEL_ENV !== 'preview' || !token || token.length < 32 ||
+        !host || !/^[a-z0-9.-]+$/.test(host)) return stop(404);
+    if (req.headers.origin) return stop(403);
+    const supplied = Buffer.from(req.headers.authorization || '');
+    const expected = Buffer.from('Bearer ' + token);
+    if (supplied.length !== expected.length || !timingSafeEqual(supplied, expected)) return stop(401);
+    if (req.method !== 'POST') { res.setHeader('Allow', 'POST'); return stop(405); }
+    if (req.headers['content-type']?.split(';')[0].trim() !== 'application/json') return stop(415);
+
+    let id = null;
+    const reply = payload => {
+      res.setHeader('Content-Type', 'application/json');
+      res.end(JSON.stringify({ jsonrpc: '2.0', id, ...payload }));
+    };
+    const fail = (code, message) => reply({ error: { code, message } });
+    let rpc;
+    try {
+      const body = req.body ?? await readLimited(req, 65536);
+      check(Buffer.isBuffer(body) ? body.length <= 65536 : Buffer.byteLength(JSON.stringify(body)) <= 65536);
+      rpc = typeof body === 'string' || Buffer.isBuffer(body) ? JSON.parse(body.toString()) : body;
+    } catch { return fail(-32700, 'Invalid JSON'); }
+    if (rpc?.jsonrpc !== '2.0' || typeof rpc.method !== 'string') return fail(-32600, 'Invalid request');
+    if (rpc.id === undefined) return stop(202);
+    if (!['string', 'number'].includes(typeof rpc.id)) return fail(-32600, 'Invalid id');
+    id = rpc.id;
+    const params = rpc.params || {};
+    switch (rpc.method) {
+      case 'initialize':
+        return reply({ result: {
+          protocolVersion: versions.includes(params.protocolVersion) ? params.protocolVersion : versions[0],
+          capabilities: { tools: {} }, serverInfo: { name: 'okaburo-preview', version: '0.1.0' }
+        } });
+      case 'ping': return reply({ result: {} });
+      case 'tools/list': return reply({ result: { tools: [tool] } });
+      case 'tools/call': break;
+      default: return fail(-32601, 'Unknown method');
+    }
+    if (params.name !== tool.name) return fail(-32602, 'Unknown tool');
+    let urls;
+    try {
+      const args = params.arguments;
+      check(Object.keys(args).length === 3);
+      const ids = new Set();
+      urls = fields.map(key => {
+        const item = args[key];
+        check(typeof item.file_id === 'string' && item.file_id.trim() && !ids.has(item.file_id));
+        ids.add(item.file_id);
+        check(item.mime_type === undefined || item.mime_type === 'image/png');
+        check(typeof item.download_url === 'string');
+        const u = new URL(item.download_url);
+        check(u.origin === 'https://' + host && !u.username && !u.password && !u.hash);
+        return u.href;
+      });
+      check(new Set(urls).size === 3);
+    } catch { return fail(-32602, 'Expected three distinct PNG files from the configured origin'); }
+
+    const cards = [];
+    const signal = AbortSignal.timeout(20000);
+    try {
+      for (const url of urls) {
+        const response = await download(url, { redirect: 'error', signal, cache: 'no-store' });
+        check(response.status === 200);
+        const size = response.headers.get('content-length');
+        check(!size || Number(size) <= 10000000);
+        const card = inspect(await readLimited(response.body, 10000000));
+        check(!cards.some(other => other.pixels === card.pixels));
+        cards.push(card);
+      }
+    } catch {
+      return reply({ result: { isError: true, content: [{ type: 'text',
+        text: 'Download, decode or distinctness check failed at card ' + (cards.length + 1) }] } });
+    }
+    return reply({ result: { content: [{ type: 'text', text: JSON.stringify({ cards }) }] } });
+  };
+}
+
+module.exports = receiver(process.env, globalThis.fetch);
+module.exports.receiver = receiver;
