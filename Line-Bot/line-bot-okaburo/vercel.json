@@ -16,9 +16,17 @@
     {
       "src": "oauth.js",
       "use": "@vercel/node"
+    },
+    {
+      "src": "trial.js",
+      "use": "@vercel/node"
     }
   ],
   "routes": [
+    {
+      "src": "/trial/.*",
+      "dest": "/trial.js"
+    },
     {
       "src": "/(\\.well-known/oauth-authorization-server|oauth/(authorize|token|revoke))$",
       "dest": "/oauth.js"
