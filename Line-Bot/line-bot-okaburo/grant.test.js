@@ -6,7 +6,7 @@ const {grant,origin,resource,available} = require('./grant');
 const client_id = 'https://chatgpt.com/oauth/client.json';
 const redirect_uri = 'https://chatgpt.com/connector_platform_oauth_redirect';
 const env = { VERCEL_ENV:'production', OKABURO_OWNER_KEY:crypto.randomBytes(32).toString('hex'),
-  KV_REST_API_URL:'https://test.upstash.io',KV_REST_API_TOKEN:'mock' };
+  OKABURO_KV_REST_API_URL:'https://test.upstash.io',OKABURO_KV_REST_API_TOKEN:'mock' };
 const verifier = crypto.randomBytes(32).toString('base64url');
 const query = {client_id,redirect_uri,resource,response_type:'code',scope:'cards:verify',state:'check',
   code_challenge:crypto.createHash('sha256').update(verifier).digest('base64url'),code_challenge_method:'S256'};
@@ -72,4 +72,11 @@ test('PKCE, single use, expiry, rotation and revocation',async()=>{
   await f.call('/oauth/revoke',{client_id,token:next.refresh_token});
   assert.ok(!await f.valid(next.access_token));
   assert.equal((await token({...refresh,refresh_token:next.refresh_token})).statusCode,400);
+});
+
+test('OAuth requires the dedicated Redis connection even when legacy settings exist', () => {
+  const legacy = { ...env, KV_REST_API_URL:'https://old.upstash.io', KV_REST_API_TOKEN:'old' };
+  assert.ok(available(legacy));
+  assert.ok(!available({...legacy, OKABURO_KV_REST_API_URL:undefined}));
+  assert.ok(!available({...legacy, OKABURO_KV_REST_API_TOKEN:undefined}));
 });

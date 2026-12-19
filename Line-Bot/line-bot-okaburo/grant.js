@@ -20,13 +20,13 @@ const metadata = {
 
 function available(e) {
   return e.VERCEL_ENV === 'production' && e.OKABURO_OWNER_KEY?.length >= 32 &&
-    e.KV_REST_API_TOKEN && /^https:\/\/[a-z0-9-]+\.upstash\.io\/?$/.test(e.KV_REST_API_URL);
+    e.OKABURO_KV_REST_API_TOKEN && /^https:\/\/[a-z0-9-]+\.upstash\.io\/?$/.test(e.OKABURO_KV_REST_API_URL);
 }
 
 function storeFor(e) {
   return async (...args) => {
-    const r = await fetch(e.KV_REST_API_URL, { method:'POST', redirect:'error',
-      headers:{ Authorization:'Bearer ' + e.KV_REST_API_TOKEN, 'Content-Type':'application/json' },
+    const r = await fetch(e.OKABURO_KV_REST_API_URL, { method:'POST', redirect:'error',
+      headers:{ Authorization:'Bearer ' + e.OKABURO_KV_REST_API_TOKEN, 'Content-Type':'application/json' },
       signal: AbortSignal.timeout(4000), body:JSON.stringify(args) });
     if (!r.ok) throw Error('store');
     const data = await r.json();

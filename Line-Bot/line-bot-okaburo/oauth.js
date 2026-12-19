@@ -6,5 +6,14 @@ module.exports = async (req,res) => {
     return res.end();
   }
   try { await grant(process.env).handle(req,res); }
-  catch { res.statusCode = 503; res.end(); }
+  catch {
+    res.statusCode = 503;
+    res.setHeader('Cache-Control','no-store');
+    if (req.method === 'GET' && req.url.split('?')[0] === '/oauth/authorize') {
+      res.setHeader('Content-Type','text/plain; charset=utf-8');
+      return res.end('岡武郎授權服務暫時無法使用。請稍後回到 ChatGPT 重新建立連結。');
+    }
+    res.setHeader('Content-Type','application/json');
+    res.end(JSON.stringify({error:'temporarily_unavailable'}));
+  }
 };
