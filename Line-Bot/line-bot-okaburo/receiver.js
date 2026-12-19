@@ -180,5 +180,3 @@ module.exports = receiver(process.env, globalThis.fetch);
 module.exports.receiver = receiver;
 
 module.exports.metadata = metadata;
-
-module.exports.inspect = inspect;

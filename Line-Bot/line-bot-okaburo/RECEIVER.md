@@ -19,5 +19,3 @@ POST /mcp 是獨立的無狀態 JSON-RPC 測試入口。它不會啟動 LINE 或
 GET /.well-known/oauth-protected-resource/mcp 提供探索資料。權杖須有 cards:verify 範圍、iat 及 exp，限 RS256 或 ES256，最長接受簽發後一小時。只接受服務端 POST 與 JSON 回應。舊的 OKABURO_TEST_TOKEN 已停用。
 
 Vercel 預覽部署保護獨立於 OAuth。若出現 Protected deployment，請求尚未到達上述路由。不要將保護密鑰放在 URL、Git 或對話中。啟用前確認受保護站點的授權通道、ChatGPT 重新授權與下載主機。測試使用臨時金鑰和模擬下載，不代表外部授權完成。
- 
-/card-test 是獨立限時傳輸測試。只認測試程序持有的臨時私鑰所簽署的請求，驗證後回傳 PNG 尺寸與雜湊，不儲存內容、不呼叫 LINE。測試結束後移除此路由。

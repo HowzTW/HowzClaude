@@ -12,17 +12,9 @@
     {
       "src": "metadata.js",
       "use": "@vercel/node"
-    },
-    {
-      "src": "card-test.js",
-      "use": "@vercel/node"
     }
   ],
   "routes": [
-    {
-      "src": "/card-test$",
-      "dest": "/card-test.js"
-    },
     {
       "src": "/\\.well-known/oauth-protected-resource(/mcp)?$",
       "dest": "/metadata.js"
