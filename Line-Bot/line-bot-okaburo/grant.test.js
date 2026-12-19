@@ -26,10 +26,10 @@ function fixture() {
     throw Error(cmd);
   }
   const g=grant(env,db,()=>time);
-  async function call(url,body,cookie) {
+  async function call(url,body,cookie,source=origin) {
     const res={ statusCode:200,setHeader(k,v){this[k]=v;},end(data){this.data=data;} };
     await g.handle({url,method:body?'POST':'GET',body,headers:{
-      'content-type':'application/x-www-form-urlencoded',origin,cookie
+      'content-type':'application/x-www-form-urlencoded',origin:source,cookie
     }},res);
     return res;
   }
@@ -79,4 +79,18 @@ test('OAuth requires the dedicated Redis connection even when legacy settings ex
   assert.ok(available(legacy));
   assert.ok(!available({...legacy, OKABURO_KV_REST_API_URL:undefined}));
   assert.ok(!available({...legacy, OKABURO_KV_REST_API_TOKEN:undefined}));
+});
+
+test('consent permits origin-only referrers and rejects null or foreign origins', async () => {
+  const f = fixture();
+  const form = await f.call('/oauth/authorize?'+new URLSearchParams(query));
+  assert.equal(form['Referrer-Policy'], 'strict-origin');
+  const cookie = form['Set-Cookie'].split(';')[0];
+  const body = {key:env.OKABURO_OWNER_KEY, nonce:cookie.split('=')[1]};
+  for (const source of ['null','https://example.org']) {
+    assert.equal((await f.call('/oauth/authorize',body,cookie,source)).statusCode,400);
+  }
+  const result = await f.call('/oauth/authorize',body,cookie);
+  assert.equal(result.statusCode,303);
+  assert.equal(result['Referrer-Policy'],'no-referrer');
 });

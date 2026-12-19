@@ -73,6 +73,8 @@ function grant(e, db = storeFor(e), clock = Date.now) {
       await db('SET',prefix+'consent:'+digest(nonce),JSON.stringify({
         state:q.get('state'), challenge:q.get('code_challenge')
       }),'EX',300);
+      // Keep Origin on same-origin form POSTs without sending OAuth query parameters.
+      res.setHeader('Referrer-Policy','strict-origin');
       res.setHeader('Content-Type','text/html; charset=utf-8');
       res.setHeader('Set-Cookie','__Host-okaburo='+nonce+'; Secure; HttpOnly; SameSite=Strict; Path=/; Max-Age=300');
       return res.end(`<!doctype html><html lang="zh-Hant"><meta name="viewport" content="width=device-width,initial-scale=1">
