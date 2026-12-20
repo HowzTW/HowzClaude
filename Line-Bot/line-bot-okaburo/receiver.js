@@ -30,7 +30,7 @@ const tool = {
   _meta: { securitySchemes, 'openai/fileParams': fields },
   annotations: { readOnlyHint: true, openWorldHint: true, destructiveHint: false, idempotentHint: true }
 };
-const dailyAuth=[{type:'oauth2',scopes:['cards:daily']}];
+const dailyAuth=[{type:'oauth2',scopes:['line:send']}];
 const dateField={date:{type:'string',description:'Taipei YYYY-MM-DD'}};
 const prep={...tool,name:'prepare_daily_cards',description:'Stage three dated PNGs in Redis for 24 hours for 自言自語. Does not send.',
   securitySchemes:dailyAuth,_meta:{securitySchemes:dailyAuth,'openai/fileParams':fields},
@@ -108,7 +108,7 @@ function metadata(req, res) {
   }
   res.setHeader('Content-Type', 'application/json');
   res.end(JSON.stringify({ resource: config.resource, authorization_servers: [config.issuer],
-    scopes_supported: config.local ? ['line:send','cards:daily'] : [scope], bearer_methods_supported: ['header'] }));
+    scopes_supported: config.local ? ['line:send'] : [scope], bearer_methods_supported: ['header'] }));
 }
 
 function receiver(env, download, testKey) {
@@ -144,10 +144,10 @@ function receiver(env, download, testKey) {
       case 'initialize':
         return reply({ result: {
           protocolVersion: versions.includes(params.protocolVersion) ? params.protocolVersion : versions[0],
-          capabilities: { tools: {} }, serverInfo: { name: 'okaburo', version: '0.1.0' }
+          capabilities: { tools: {} }, serverInfo: { name: 'okaburo', version: '1.1.0' }
         } });
       case 'ping': return reply({ result: {} });
-      case 'tools/list': return reply({ result: { tools: config?.local ? (config.host ? [{...statusTool,description:'Check pairing, daily LINE consent and batch status.', securitySchemes:dailyAuth},{...tool,securitySchemes:dailyAuth,_meta:{...tool._meta,securitySchemes:dailyAuth}},prep,push,...require("./flex").tools] : [statusTool,sourceTool]) : config ? [tool] : [] } });
+      case 'tools/list': return reply({ result: { tools: config?.local ? (config.host ? [{...statusTool,description:'Check pairing, on-demand LINE consent and daily batch status.', securitySchemes:dailyAuth},{...tool,securitySchemes:dailyAuth,_meta:{...tool._meta,securitySchemes:dailyAuth}},prep,push,...require("./flex").tools] : [statusTool,sourceTool]) : config ? [tool] : [] } });
       case 'tools/call': break;
       default: return fail(-32601, 'Unknown method');
     }
@@ -157,7 +157,7 @@ function receiver(env, download, testKey) {
     const sending=config.local && params.name===push.name;
     const flexible=config.local && !!host && require('./flex').tools.some(t=>t.name===params.name);
     const challenge = 'Bearer resource_metadata="' + origin +
-      '/.well-known/oauth-protected-resource/mcp", scope="' + (flexible?'line:send':config.local?'cards:daily':scope) + '"';
+      '/.well-known/oauth-protected-resource/mcp", scope="' + (config.local?'line:send':scope) + '"';
     const reject = code => {
       res.setHeader('WWW-Authenticate', challenge +
         (code === 403 ? ', error="insufficient_scope"' : ''));
