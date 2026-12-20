@@ -19,7 +19,7 @@ async function media(req,res){
 }
 async function status(env){
   const db=storeFor(env),k=key();
-  return {date:day(),ready:!!await db('EXISTS',k),state:await db('GET',k+':state')};
+  return {date:day(),ready:!!await db('EXISTS',k),state:await db('GET',k+':state'),secondState:await db('GET',k+':second')};
 }
 async function stage(env,files,date){
   const db=storeFor(env),k=key();
@@ -41,7 +41,7 @@ async function stage(env,files,date){
   await db('SET',k,JSON.stringify({items,retry:randomUUID()}),'NX','EX',ttl);
   return status(env);
 }
-async function send(env,date){
+async function send(env,date,flexible=false){
   const db=storeFor(env),k=key(),now=new Date();
   if(date!==day()||now.getUTCHours()!==0||now.getUTCMinutes()>=30)return {error:'outside 08:00–08:29 Taipei'};
   const raw=await db('GET',k);
@@ -49,17 +49,27 @@ async function send(env,date){
   const {items,retry}=JSON.parse(raw);
   if(items.length!==3||await db('EXISTS',...items.flat().map(dbkey))!==6)return {error:'incomplete'};
   const groups=await db('HGETALL',recipients);
-  if(groups.length!==2||groups[1]!=='自言自語'||!/^C[0-9a-f]{32}$/i.test(groups[0]))return {error:'recipient'};
   const messages=items.map(([a,b])=>({type:'image',originalContentUrl:url(a),previewImageUrl:url(b)}));
   const headers={Authorization:'Bearer '+env.LINE_CHANNEL_ACCESS_TOKEN,'Content-Type':'application/json'};
   const call=(path,opts)=>fetch('https://api.line.me/v2/bot/'+path,{headers,redirect:'error',signal:AbortSignal.timeout(7000),...opts});
-  const group=await call('group/'+groups[0]+'/summary',{});
-  if(!group.ok||(await group.json()).groupName!=='自言自語')return {error:'group'};
-  if(!await db('SET',k+':state','attempted','NX','EX',ttl))return status(env);
-  const result=await call('message/push',{method:'POST',headers:{...headers,'X-Line-Retry-Key':retry},body:JSON.stringify({to:groups[0],messages})});
-  const state=result.ok&&(await result.json()).sentMessages?.length===3?'accepted_3':'check_http_'+result.status;
-  await db('SET',k+':state',state,'EX',ttl);
-  return {date,state};
+  const states={};
+  const names=['自言自語'];
+  if(flexible && date>='2026-12-21' && groups.some((v,i)=>i%2 && v==='小家碧玉'))names.push('小家碧玉');
+  await Promise.all(names.map(async (name,n)=>{
+    const sk=k+(n?':second':':state');
+    const ids=groups.filter((v,i)=>i%2===0&&groups[i+1]===name);
+    if(ids.length!==1||!/^C[0-9a-f]{32}$/i.test(ids[0]))return states[name]='recipient_error';
+    const to=ids[0];
+    try{
+      const group=await call('group/'+to+'/summary',{});
+      if(!group.ok||(await group.json()).groupName!==name)return states[name]='group_error';
+      if(!await db('SET',sk,'attempted','NX','EX',ttl))return states[name]=await db('GET',sk);
+      const result=await call('message/push',{method:'POST',headers:{...headers,'X-Line-Retry-Key':n?randomUUID():retry},body:JSON.stringify({to,messages})});
+      states[name]=result.ok&&(await result.json()).sentMessages?.length===3?'accepted_3':'check_http_'+result.status;
+      await db('SET',sk,states[name],'EX',ttl);
+    }catch{states[name]='unknown'}
+  }));
+  return {date,state:states['自言自語'],states};
 }
 module.exports=media;
 Object.assign(module.exports,{stage,send,status});

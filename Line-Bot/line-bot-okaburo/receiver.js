@@ -179,7 +179,7 @@ function receiver(env, download, testKey) {
         catch{return fail(-32603,'Check request status before retrying')}
       }
       if (sending){
-        try{return report(await daily.send(env,params.arguments?.date))}
+        try{return report(await daily.send(env,params.arguments?.date,await owner.grant(env).valid(match[1],'line:send')))}
         catch{return fail(-32603,'Check status before any retry')}
       }
       if (params.name === statusTool.name) {
