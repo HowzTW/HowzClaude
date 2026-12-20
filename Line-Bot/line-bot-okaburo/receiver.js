@@ -108,7 +108,7 @@ function metadata(req, res) {
   }
   res.setHeader('Content-Type', 'application/json');
   res.end(JSON.stringify({ resource: config.resource, authorization_servers: [config.issuer],
-    scopes_supported: config.local ? ['cards:daily'] : [scope], bearer_methods_supported: ['header'] }));
+    scopes_supported: config.local ? ['line:send','cards:daily'] : [scope], bearer_methods_supported: ['header'] }));
 }
 
 function receiver(env, download, testKey) {
@@ -130,8 +130,9 @@ function receiver(env, download, testKey) {
     const fail = (code, message) => reply({ error: { code, message } });
     let rpc;
     try {
-      const body = req.body ?? await readLimited(req, 65536);
-      check(Buffer.isBuffer(body) ? body.length <= 65536 : Buffer.byteLength(JSON.stringify(body)) <= 65536);
+      const limit=config?.local && req.headers.authorization ? 4400000 : 65536;
+      const body = req.body ?? await readLimited(req, limit);
+      check(Buffer.isBuffer(body) ? body.length <= limit : Buffer.byteLength(JSON.stringify(body)) <= limit);
       rpc = typeof body === 'string' || Buffer.isBuffer(body) ? JSON.parse(body.toString()) : body;
     } catch { return fail(-32700, 'Invalid JSON'); }
     if (rpc?.jsonrpc !== '2.0' || typeof rpc.method !== 'string') return fail(-32600, 'Invalid request');
@@ -146,7 +147,7 @@ function receiver(env, download, testKey) {
           capabilities: { tools: {} }, serverInfo: { name: 'okaburo', version: '0.1.0' }
         } });
       case 'ping': return reply({ result: {} });
-      case 'tools/list': return reply({ result: { tools: config?.local ? (config.host ? [{...statusTool,description:'Check pairing, daily LINE consent and batch status.', securitySchemes:dailyAuth},{...tool,securitySchemes:dailyAuth,_meta:{...tool._meta,securitySchemes:dailyAuth}},prep,push] : [statusTool,sourceTool]) : config ? [tool] : [] } });
+      case 'tools/list': return reply({ result: { tools: config?.local ? (config.host ? [{...statusTool,description:'Check pairing, daily LINE consent and batch status.', securitySchemes:dailyAuth},{...tool,securitySchemes:dailyAuth,_meta:{...tool._meta,securitySchemes:dailyAuth}},prep,push,...require("./flex").tools] : [statusTool,sourceTool]) : config ? [tool] : [] } });
       case 'tools/call': break;
       default: return fail(-32601, 'Unknown method');
     }
@@ -154,8 +155,9 @@ function receiver(env, download, testKey) {
     const { origin, host, issuer, subject, resource, jwks } = config;
     const staging=config.local && params.name===prep.name;
     const sending=config.local && params.name===push.name;
+    const flexible=config.local && !!host && require('./flex').tools.some(t=>t.name===params.name);
     const challenge = 'Bearer resource_metadata="' + origin +
-      '/.well-known/oauth-protected-resource/mcp", scope="' + (config.local?'cards:daily':scope) + '"';
+      '/.well-known/oauth-protected-resource/mcp", scope="' + (flexible?'line:send':config.local?'cards:daily':scope) + '"';
     const reject = code => {
       res.setHeader('WWW-Authenticate', challenge +
         (code === 403 ? ', error="insufficient_scope"' : ''));
@@ -171,13 +173,18 @@ function receiver(env, download, testKey) {
       const allowed=await owner.grant(env).valid(match[1],true);
       if ((staging||sending)&&!allowed)return reject(403);
       const report=x=>reply({result:{content:[{type:'text',text:JSON.stringify(x)}]}});
+      if(flexible){
+        if(!await owner.grant(env).valid(match[1],'line:send'))return reject(403);
+        try{return report(await require('./flex').run(env,params.name,params.arguments||{}))}
+        catch{return fail(-32603,'Check request status before retrying')}
+      }
       if (sending){
         try{return report(await daily.send(env,params.arguments?.date))}
         catch{return fail(-32603,'Check status before any retry')}
       }
       if (params.name === statusTool.name) {
         return reply({result:{content:[{type:'text',text:JSON.stringify({
-          group:await require('./group-pair').status(env), paired:true, fileHostConfigured:!!host, delivery:allowed, batch:await daily.status(env)
+          group:await require('./group-pair').status(env), paired:true, fileHostConfigured:!!host, delivery:allowed, flexibleDelivery:await owner.grant(env).valid(match[1],'line:send'), batch:await daily.status(env)
         })}]}});
       }
       if (!host && params.name === sourceTool.name) {
