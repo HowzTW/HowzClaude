@@ -1,6 +1,6 @@
 'use strict';
 const {storeFor,origin}=require('./grant');
-const {recipients}=require('./group-pair');
+const {recipients,manual,issue}=require('./group-pair');
 const {PNG}=require('pngjs');
 const {randomUUID,createHash}=require('node:crypto');
 const hash=b=>createHash('sha256').update(b).digest('hex');
@@ -15,6 +15,8 @@ function define(name,description,properties,required){
     inputSchema:{type:'object',properties,required,additionalProperties:false}};
 }
 const tools=[
+  define('create_group_pairing','Issue a single-use 1-hour code for an exact LINE group name at owner request. Replaces any previous code for that name. Show privately to owner only. No send or daily subscription.',
+    {group:{type:'string',minLength:1,maxLength:128}},['group']),
   define('stage_line_png','Stage one complete PNG as raw base64 for 24 hours. Never sends. Return imageId.',
     {png:{type:'string',maxLength:4200000}},['png']),
   define('send_line','Send now to one exact paired LINE group. Reuse requestId on retries. Up to five messages, text first.',
@@ -40,13 +42,14 @@ async function stage(db,png){
   return {imageId,width:w,height:h,bytes:b.length,sha256:hash(b)};
 }
 async function run(env,name,args,db=storeFor(env),call=fetch){
+  if(name==='create_group_pairing')return issue(db,args.group);
   if(name==='stage_line_png')return stage(db,args.png);
   const {group,requestId,text,images=[]}=args;
   if(name!=='send_line'||typeof group!=='string'||!group.trim()||typeof requestId!=='string'||!uuid.test(requestId)||
      !Array.isArray(images)||images.length>5||images.some(x=>typeof x!=='string'||!uuid.test(x))||
      (text!==undefined&&(typeof text!=='string'||!text.trim()||text.length>5000))||
      !(images.length||text)||images.length+Number(!!text)>5)return {error:'arguments'};
-  const all=await db('HGETALL',recipients);
+  const all=(await Promise.all([db('HGETALL',recipients),db('HGETALL',manual)])).flat();
   const ids=all.filter((id,i)=>i%2===0&&all[i+1]===group&&/^C[0-9a-f]{32}$/i.test(id));
   if(ids.length!==1)return {error:'unknown or ambiguous group'};
   const to=ids[0],messages=text?[{type:'text',text}]:[];
