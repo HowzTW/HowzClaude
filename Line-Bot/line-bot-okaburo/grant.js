@@ -42,10 +42,10 @@ function grant(e, db = storeFor(e), clock = Date.now) {
   const prefix = 'okaburo:verify:v1:' + digest('namespace:' + e.OKABURO_OWNER_KEY) + ':';
   const key = prefix + 'session';
   const exchange = async (prior, next) => db('EVAL',swap,1,key,prior,next,2592000);
-  const valid = async (value,daily=false) => {
+  const valid = async (value,requireSend=false) => {
     if (!good(value)) return false;
     const record = JSON.parse(await db('GET',key) || 'null');
-    return !!record && record.a === digest(value) && record.exp > clock() && (!daily || record.scope==='line:send' || (daily===true && record.scope==='cards:daily'));
+    return !!record && record.a === digest(value) && record.exp > clock() && (!requireSend || record.scope==='line:send');
   };
   async function handle(req,res) {
     res.setHeader('Cache-Control','no-store');
@@ -66,7 +66,7 @@ function grant(e, db = storeFor(e), clock = Date.now) {
       const q = url.searchParams;
       if (q.get('client_id') !== client || q.get('redirect_uri') !== callback ||
           q.get('response_type') !== 'code' || q.get('resource') !== resource ||
-          ![scope,'cards:daily','line:send'].includes(q.get('scope')) || q.get('code_challenge_method') !== 'S256' ||
+          ![scope,'line:send'].includes(q.get('scope')) || q.get('code_challenge_method') !== 'S256' ||
           !good(q.get('code_challenge')) || !q.get('state') || q.get('state').length > 2048) return bad();
       // Preserve query only in a short-lived server-side transaction.
       const nonce = random();
@@ -78,8 +78,8 @@ function grant(e, db = storeFor(e), clock = Date.now) {
       res.setHeader('Content-Type','text/html; charset=utf-8');
       res.setHeader('Set-Cookie','__Host-okaburo='+nonce+'; Secure; HttpOnly; SameSite=Strict; Path=/; Max-Age=300');
       return res.end(`<!doctype html><html lang="zh-Hant"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>岡武郎授權</title><h1>授權 ChatGPT ${q.get('scope')==='line:send'?'傳送 LINE 訊息':q.get('scope')==='cards:daily'?'每日傳送小卡':'驗證小卡'}</h1>
-<p>僅限由你從 ChatGPT 主動發起的連線。${q.get('scope')==='line:send'?'允許 ChatGPT 隨時向已配對的指定 LINE 群組傳送文字及圖片，可多次傳送，含每日小卡、驗圖及 24 小時暫存。':q.get('scope')==='cards:daily'?'允許驗圖、暫存 24 小時，每天台灣時間 08:00 至 08:29 可傳送一次三張圖到「自言自語」。':'允許檢查圖片，無法傳送 LINE 訊息。'}配對成功會取代先前的連線。閒置 30 天後失效。</p>
+<title>岡武郎授權</title><h1>授權 ChatGPT ${q.get('scope')==='line:send'?'傳送 LINE 訊息':'驗證小卡'}</h1>
+<p>僅限由你從 ChatGPT 主動發起的連線。${q.get('scope')==='line:send'?'允許 ChatGPT 隨時向已配對的指定 LINE 群組傳送文字及圖片，可多次傳送，圖片暫存 24 小時，並可建立一次性群組配對碼。':'允許檢查圖片，無法傳送 LINE 訊息。'}配對成功會取代先前的連線。閒置 30 天後失效。</p>
 <form method="post" action="/oauth/authorize">
 <input type="hidden" name="nonce" value="${nonce}">
 <label>岡武郎專用配對密碼 <input type="password" name="key" required autocomplete="off"></label>
@@ -120,7 +120,7 @@ function grant(e, db = storeFor(e), clock = Date.now) {
       return json(200,{});
     }
     if (path !== '/oauth/token' || body.resource !== resource ||
-        (body.scope !== undefined && ![scope,'cards:daily','line:send'].includes(body.scope))) return bad();
+        (body.scope !== undefined && ![scope,'line:send'].includes(body.scope))) return bad();
     const access = random(), refresh = random();
     let chosen;
     const record = () => JSON.stringify({scope:chosen,a:digest(access), r:digest(refresh), exp:clock()+600000});
