@@ -4,7 +4,7 @@
   "description": "",
   "main": "index.js",
   "scripts": {
-    "test": "node --test receiver.test.js grant.test.js"
+    "test": "node --test receiver.test.js grant.test.js carousel.test.js"
   },
   "keywords": [],
   "author": "",

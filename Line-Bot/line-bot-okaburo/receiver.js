@@ -136,7 +136,7 @@ function receiver(env, download, testKey) {
       case 'initialize':
         return reply({ result: {
           protocolVersion: versions.includes(params.protocolVersion) ? params.protocolVersion : versions[0],
-          capabilities: { tools: {} }, serverInfo: { name: 'okaburo', version: '1.1.0' }
+          capabilities: { tools: {} }, serverInfo: { name: 'okaburo', version: '1.2.0' }
         } });
       case 'ping': return reply({ result: {} });
       case 'tools/list': return reply({ result: { tools: config?.local ? (config.host ? [{...statusTool,description:'List paired groups and on-demand LINE authorization.', securitySchemes:lineAuth},{...tool,securitySchemes:lineAuth,_meta:{...tool._meta,securitySchemes:lineAuth}},...require("./flex").tools] : [statusTool,sourceTool]) : config ? [tool] : [] } });
@@ -159,7 +159,7 @@ function receiver(env, download, testKey) {
       try {
         if (!await owner.grant(env).valid(match[1])) return reject(401);
       } catch { return stop(503); }
-      const report=x=>reply({result:{content:[{type:'text',text:JSON.stringify(x)}]}});
+      const report=x=>reply({result:{...(params.name==='send_line_carousel'?{isError:x.state!=='accepted_carousel_3'}:{}),content:[{type:'text',text:JSON.stringify(x)}]}});
       if(flexible){
         if(!await owner.grant(env).valid(match[1],'line:send'))return reject(403);
         try{return report(await require('./flex').run(env,params.name,params.arguments||{}))}
@@ -168,7 +168,7 @@ function receiver(env, download, testKey) {
       if (params.name === statusTool.name) {
         const allowed=await owner.grant(env).valid(match[1],'line:send');
         return reply({result:{content:[{type:'text',text:JSON.stringify({
-          group:await require('./group-pair').status(env), paired:true, fileHostConfigured:!!host, delivery:allowed, flexibleDelivery:allowed, mode:'on_demand'
+          group:await require('./group-pair').status(env), paired:true, fileHostConfigured:!!host, delivery:allowed, flexibleDelivery:allowed, mode:'on_demand', tools:allowed?require('./flex').tools.map(t=>t.name):[]
         })}]}});
       }
       if (!host && params.name === sourceTool.name) {

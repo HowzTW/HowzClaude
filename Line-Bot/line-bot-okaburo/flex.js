@@ -11,10 +11,13 @@ const uuid=/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}
 const auth=[{type:'oauth2',scopes:['line:send']}];
 function define(name,description,properties,required){
   return {name,description,securitySchemes:auth,_meta:{securitySchemes:auth},
-    annotations:{readOnlyHint:false,openWorldHint:true,destructiveHint:name==='send_line',idempotentHint:name==='send_line'},
+    annotations:{readOnlyHint:false,openWorldHint:true,destructiveHint:['send_line','send_line_carousel'].includes(name),idempotentHint:['send_line','send_line_carousel'].includes(name)},
     inputSchema:{type:'object',properties,required,additionalProperties:false}};
 }
 const tools=[
+  define('send_line_carousel','Push ONE Flex carousel of three distinct staged 3:4 PNG originals to one exact paired group. Original links last 7 days. Use a fresh lowercase UUID v4 per intent. Never resend on unknown outcome.',
+    {group:{type:'string',minLength:1},requestId:{type:'string',format:'uuid'},
+     images:{type:'array',minItems:3,maxItems:3,uniqueItems:true,items:{type:'string',format:'uuid'}}},['group','images','requestId']),
   define('create_group_pairing','Issue a single-use 1-hour code for an exact LINE group name at owner request. Replaces any previous code for that name. Show privately to owner only. No send or daily subscription.',
     {group:{type:'string',minLength:1,maxLength:128}},['group']),
   define('stage_line_png','Stage one complete PNG as raw base64 for 24 hours. Never sends. Return imageId.',
@@ -42,6 +45,7 @@ async function stage(db,png){
   return {imageId,width:w,height:h,bytes:b.length,sha256:hash(b)};
 }
 async function run(env,name,args,db=storeFor(env),call=fetch){
+  if(name==='send_line_carousel')return require('./carousel').send(env,args,db,call);
   if(name==='create_group_pairing')return issue(db,args.group);
   if(name==='stage_line_png')return stage(db,args.png);
   const {group,requestId,text,images=[]}=args;
