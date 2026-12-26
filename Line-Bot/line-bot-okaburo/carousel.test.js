@@ -59,6 +59,8 @@ test('share one card only and preserve original action',async()=>{
   const {carousel}=require('./carousel'),{appId,resolve,page}=require('./share');
   const images=[randomUUID(),randomUUID(),randomUUID()],thumb=randomUUID();
   const id=appId({OKABURO_LIFF_ID:'1234-test'});
+  assert.equal(appId({VERCEL_ENV:'production'}),'2013436089-UdyJL6xl');
+  assert.equal(appId({VERCEL_ENV:'preview'}),'');
   assert.equal(appId({OKABURO_LIFF_ID:'https://invalid'}),'');
   assert(!carousel(images).contents.contents[0].footer);
   const cards=carousel(images,id).contents.contents;
