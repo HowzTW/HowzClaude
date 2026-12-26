@@ -24,9 +24,17 @@
     {
       "src": "daily.js",
       "use": "@vercel/node"
+    },
+    {
+      "src": "share.js",
+      "use": "@vercel/node"
     }
   ],
   "routes": [
+    {
+      "src": "/share/?$",
+      "dest": "/share.js"
+    },
     {
       "src": "/daily/.*",
       "dest": "/daily.js"

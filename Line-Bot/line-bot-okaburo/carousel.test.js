@@ -55,3 +55,32 @@ test('carousel: validate, reserve once, push once, fail closed',async()=>{
   assert.equal((await run({},'send_line',{group,images,text:'test',requestId:randomUUID()},db,call)).state,'accepted_4');
   assert.equal(posts[3][0].messages.length,4);
 });
+test('share one card only and preserve original action',async()=>{
+  const {carousel}=require('./carousel'),{appId,resolve,page}=require('./share');
+  const images=[randomUUID(),randomUUID(),randomUUID()],thumb=randomUUID();
+  const id=appId({OKABURO_LIFF_ID:'1234-test'});
+  assert.equal(appId({OKABURO_LIFF_ID:'https://invalid'}),'');
+  assert(!carousel(images).contents.contents[0].footer);
+  const cards=carousel(images,id).contents.contents;
+  for(const [i,c] of cards.entries()){
+    assert.equal(c.hero.action.uri,c.hero.url);
+    assert.equal(c.footer.contents[0].action.uri,'https://liff.line.me/'+id+'?card='+images[i]);
+  }
+  const msg=await resolve(async cmd=>cmd==='GET'?thumb:2,images[1]);
+  assert.equal(msg.originalContentUrl,cards[1].hero.url);
+  assert.equal(msg.type,'image');
+  assert.equal(await resolve(async()=>null,images[0]),null);
+  assert.equal(await resolve(async()=>thumb,'https://invalid'),null);
+  const code=page(id).split('<script>')[1].split('</script>')[0];
+  for(const status of ['success','cancel']){
+    let closes=0,shares=0;
+    const liff={init:async()=>{},isLoggedIn:()=>true,isInClient:()=>true,isApiAvailable:()=>true,
+      shareTargetPicker:async msgs=>{shares++;assert.deepEqual(msgs,[msg]);return status==='success'?{status}:undefined},
+      closeWindow:()=>closes++};
+    const elements={};
+    await new Function('document','location','fetch','liff',code.replace('start().catch','return start().catch'))(
+      {querySelector:k=>elements[k]={}},{href:'https://example.com/share?card='+images[1]},async()=>({ok:true,json:async()=>msg}),liff);
+    assert.equal(shares,1);assert.equal(closes,status==='success'?1:0);
+    if(!closes)assert.equal(elements.button.disabled,false);
+  }
+});
